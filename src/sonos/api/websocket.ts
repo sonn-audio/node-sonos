@@ -36,6 +36,8 @@ export interface WebSocketReliabilityOptions {
 
 export class SonosWebSocketApi {
   private ws?: WebSocket;
+  // Rejects the connect in flight, so a socket discarded before it opened does not leave it pending.
+  private abortConnect?: (err: Error) => void;
   private resultFutures = new Map<string, Pending>();
   private stopCalled = false;
   private heartbeatTimer?: NodeJS.Timeout;
@@ -109,6 +111,7 @@ export class SonosWebSocketApi {
 
     await new Promise<void>((resolve, reject) => {
       if (!this.ws) return reject(new CannotConnect('No websocket'));
+      this.abortConnect = reject;
       let upgradeInfo: { statusCode?: number; statusMessage?: string; headers?: Record<string, unknown> } | null = null;
       this.ws.once('upgrade', (res: { statusCode?: number; statusMessage?: string; headers?: Record<string, unknown> }) => {
         upgradeInfo = {
@@ -152,6 +155,8 @@ export class SonosWebSocketApi {
           : '';
         reject(new CannotConnect(`Failed to connect${detail}`, err));
       });
+    }).finally(() => {
+      this.abortConnect = undefined;
     });
 
     this.ws.on('message', (data: WebSocket.RawData) => this.handleRawMessage(data));
@@ -229,8 +234,15 @@ export class SonosWebSocketApi {
       pending.reject(new ConnectionClosed(reason));
     }
     this.resultFutures.clear();
+    const abortConnect = this.abortConnect;
+    this.abortConnect = undefined;
+    abortConnect?.(new CannotConnect(reason));
     if (!ws) return;
     ws.removeAllListeners();
+    // Terminating a socket that is still connecting makes ws emit 'error' ("WebSocket was
+    // closed before the connection was established"). With every listener just removed that
+    // error is uncaught and takes the host process down; a connect that timed out was enough.
+    ws.on('error', () => undefined);
     if (ws.readyState !== WebSocket.CLOSED) {
       ws.terminate();
     }
