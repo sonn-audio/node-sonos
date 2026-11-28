@@ -44,8 +44,11 @@ export async function detectGeneration(
       signal: combineSignals(options.signal, AbortSignal.timeout(s2TimeoutMs)),
     });
     if (s2Response.ok) {
-      await s2Response.text().catch(() => '');
-      return 'S2';
+      // S1 firmware 11.x serves this endpoint too, and says which it is in the body
+      // (`device.swGen`). Answering S2 for every 200 sent the S2 backend to S1 speakers,
+      // which then failed every command for want of a householdId.
+      const body = await s2Response.text().catch(() => '');
+      return swGenOf(body) === 1 ? 'S1' : 'S2';
     }
   } catch {
     // Refused / timeout / TLS error → not S2 from our side.
@@ -58,6 +61,9 @@ export async function detectGeneration(
     });
     if (s1Response.ok) {
       const body = await s1Response.text();
+      // S2 speakers serve this description as well; one that was only too slow for the
+      // probe above still says so here.
+      if (/<swGen>\s*2\s*<\/swGen>/i.test(body)) return 'S2';
       if (body.includes('<UDN>')) return 'S1';
     }
   } catch {
@@ -65,4 +71,14 @@ export async function detectGeneration(
   }
 
   return 'unknown';
+}
+
+/** The `device.swGen` a local-info answer carries, or null when it carries none. */
+function swGenOf(body: string): number | null {
+  try {
+    const parsed = JSON.parse(body) as { device?: { swGen?: unknown } };
+    return typeof parsed?.device?.swGen === 'number' ? parsed.device.swGen : null;
+  } catch {
+    return null;
+  }
 }
