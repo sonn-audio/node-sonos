@@ -6,6 +6,7 @@ import { Player, PlayerVolume } from './types';
 export class SonosPlayer {
   private volumeData: PlayerVolume | null = null;
   private activeGroup: SonosGroup | null = null;
+  private unsubscribeVolume: (() => void) | null = null;
 
   constructor(
     private client: SonosClient,
@@ -18,7 +19,14 @@ export class SonosPlayer {
 
   async init(): Promise<void> {
     this.volumeData = await this.client.api.playerVolume.getVolume(this.id);
-    await this.client.api.playerVolume.subscribe(this.id, (data) => this.handleVolumeUpdate(data));
+    this.unsubscribeVolume = await this.client.api.playerVolume.subscribe(this.id, (data) =>
+      this.handleVolumeUpdate(data),
+    );
+  }
+
+  cleanup(): void {
+    this.unsubscribeVolume?.();
+    this.unsubscribeVolume = null;
   }
 
   get id(): string {

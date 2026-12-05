@@ -31,6 +31,7 @@ export class SonosClient {
   private logger: Console;
   private bootstrapPromise: Promise<void> | null = null;
   private connectedPlayerIds = new Set<string>();
+  private unsubscribeGroups: (() => void) | null = null;
 
   constructor(private playerIp: string, options: SonosClientOptions = {}) {
     this.logger = options.logger ?? console;
@@ -113,6 +114,9 @@ export class SonosClient {
     for (const group of this.groupMap.values()) {
       group.cleanup();
     }
+    this.player?.cleanup();
+    this.unsubscribeGroups?.();
+    this.unsubscribeGroups = null;
     await this.api.disconnect();
   }
 
@@ -131,6 +135,11 @@ export class SonosClient {
         for (const group of this.groupMap.values()) group.cleanup();
         this.groupMap.clear();
       }
+      // The previous round's player and household subscriptions go too: left behind, every
+      // reconnect added another of each ("Duplicate subscription detected").
+      this.player?.cleanup();
+      this.unsubscribeGroups?.();
+      this.unsubscribeGroups = null;
       const groupsData = await this.api.groups.getGroups(this.householdId, true);
       for (const groupData of groupsData.groups) {
         await this.setupGroup(groupData);
@@ -142,7 +151,9 @@ export class SonosClient {
       this.player = new SonosPlayer(this, playerData);
       await this.player.init();
       this.connectedPlayerIds = new Set(groupsData.players.map((p) => p.id));
-      await this.api.groups.subscribe(this.householdId, (data) => this.handleGroupsEvent(data));
+      this.unsubscribeGroups = await this.api.groups.subscribe(this.householdId, (data) =>
+        this.handleGroupsEvent(data),
+      );
       this.signalEvent({ eventType: EventType.CONNECTED, objectId: this.playerId });
     })();
     try {
