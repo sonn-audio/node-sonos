@@ -1,6 +1,6 @@
 {
   "name": "@sonn-audio/node-sonos",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Sonos Controller",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
