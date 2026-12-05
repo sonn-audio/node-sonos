@@ -31,13 +31,36 @@ export class SonosGroup {
   private playModes: PlayModesWrapper = new PlayModesWrapper({});
   private playbackActions: PlaybackActionsWrapper = new PlaybackActionsWrapper({});
   private unsubscribeCallbacks: Array<() => void> = [];
+  private setUp = false;
+  private initPromise: Promise<void> | null = null;
 
   constructor(
     private client: SonosClient,
     private data: Group,
   ) {}
 
-  async init(): Promise<void> {
+  /**
+   * Read the group's state and subscribe to its events. Calls while one is running share it.
+   *
+   * A group whose coordinator changed while it was being read is left as not set up, and can be
+   * set up again with another call: see {@link isSetUp}.
+   */
+  init(): Promise<void> {
+    if (!this.initPromise) {
+      this.initPromise = this.doInit().finally(() => {
+        this.initPromise = null;
+      });
+    }
+    return this.initPromise;
+  }
+
+  /** Whether the group's state was read and its events are subscribed. */
+  get isSetUp(): boolean {
+    return this.setUp;
+  }
+
+  private async doInit(): Promise<void> {
+    if (this.setUp) return;
     try {
       this.volumeData = await this.client.api.groupVolume.getVolume(this.id);
       this.playbackStatus = await this.client.api.playback.getPlaybackStatus(this.id);
@@ -47,18 +70,20 @@ export class SonosGroup {
       );
       this.playModes = new PlayModesWrapper(this.playbackStatus.playModes ?? {});
       this.playbackMetadata = await this.client.api.playbackMetadata.getMetadataStatus(this.id);
-      this.unsubscribeCallbacks = [
-        await this.client.api.playback.subscribe(this.id, (data) =>
-          this.handlePlaybackStatusUpdate(data),
-        ),
-        await this.client.api.groupVolume.subscribe(this.id, (data) =>
-          this.handleVolumeUpdate(data),
-        ),
-        await this.client.api.playbackMetadata.subscribe(this.id, (data) =>
-          this.handleMetadataUpdate(data),
-        ),
-      ];
+      // One at a time into the list, so a subscription made before a later one failed is still
+      // undone with the rest.
+      this.unsubscribeCallbacks.push(
+        await this.client.api.playback.subscribe(this.id, (data) => this.handlePlaybackStatusUpdate(data)),
+      );
+      this.unsubscribeCallbacks.push(
+        await this.client.api.groupVolume.subscribe(this.id, (data) => this.handleVolumeUpdate(data)),
+      );
+      this.unsubscribeCallbacks.push(
+        await this.client.api.playbackMetadata.subscribe(this.id, (data) => this.handleMetadataUpdate(data)),
+      );
+      this.setUp = true;
     } catch (err) {
+      this.cleanup();
       if (err instanceof FailedCommand && err.errorCode === 'groupCoordinatorChanged') {
         this.volumeData = null;
         this.playbackStatus = null;
@@ -79,6 +104,7 @@ export class SonosGroup {
   cleanup(): void {
     for (const cb of this.unsubscribeCallbacks) cb();
     this.unsubscribeCallbacks = [];
+    this.setUp = false;
   }
 
   get id(): string {

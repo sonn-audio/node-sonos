@@ -6,6 +6,9 @@ import { SonosPlayer } from './player';
 import { getDiscoveryInfo, DiscoveryOptions } from './utils';
 import { Group, Groups, SonosEvent } from './types';
 
+/** When to try again to set up a group whose coordinator changed while it was set up. */
+const GROUP_SETUP_RETRY_DELAYS_MS = [1_000, 3_000, 10_000];
+
 type Subscriber = {
   cb: (event: SonosEvent) => void;
   eventFilter?: Set<EventType>;
@@ -172,6 +175,39 @@ export class SonosClient {
     this.groupMap.set(group.id, group);
     await group.init();
     if (this.player) this.player.checkActiveGroup();
+    if (!group.isSetUp) this.retryGroupSetup(group);
+  }
+
+  /**
+   * Try again to set up a group whose coordinator changed while it was being set up.
+   *
+   * Left as it was, the group stayed in the map with no events: it read as stopped while its
+   * speakers played, until a restart. A later groups event does not always come to repair it, so
+   * this does not wait for one.
+   */
+  private retryGroupSetup(group: SonosGroup, attempt = 0): void {
+    if (attempt >= GROUP_SETUP_RETRY_DELAYS_MS.length) {
+      this.logger.warn?.(`Sonos group ${group.id} could not be set up`);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (this.groupMap.get(group.id) !== group || group.isSetUp) return;
+      group
+        .init()
+        .then(() => {
+          if (this.groupMap.get(group.id) !== group) {
+            group.cleanup();
+            return;
+          }
+          if (group.isSetUp) {
+            this.player?.checkActiveGroup();
+            return;
+          }
+          this.retryGroupSetup(group, attempt + 1);
+        })
+        .catch((err) => this.logger.error?.(`Failed to set up Sonos group ${group.id}`, err));
+    }, GROUP_SETUP_RETRY_DELAYS_MS[attempt]);
+    timer.unref?.();
   }
 
   private handleGroupsEvent(groupsData: Groups): void {
@@ -179,6 +215,12 @@ export class SonosClient {
       const existing = this.groupMap.get(groupData.id);
       if (existing) {
         existing.updateData(groupData);
+        if (!existing.isSetUp) {
+          void existing
+            .init()
+            .then(() => existing.isSetUp && this.player?.checkActiveGroup())
+            .catch((err) => this.logger.error?.(`Failed to set up Sonos group ${existing.id}`, err));
+        }
         continue;
       }
       void this.setupGroup(groupData);
