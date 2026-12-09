@@ -251,6 +251,8 @@ export interface Container {
   id?: MetadataId;
   service?: Service;
   images?: Image[];
+  /** Artwork for a stream, as `loadStreamUrl` takes it in its station metadata. */
+  imageUrl?: string;
   explicit?: boolean;
 }
 
