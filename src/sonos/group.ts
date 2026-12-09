@@ -22,6 +22,9 @@ import {
   PlayModesWrapper,
 } from './models';
 
+const DEFAULT_APP_ID = 'com.lox.sonos.playback';
+const DEFAULT_APP_CONTEXT = '1';
+
 export class SonosGroup {
   public activeSessionId: string | null = null;
   private playbackStatus: PlaybackStatus | null = null;
@@ -230,8 +233,8 @@ export class SonosGroup {
   }
 
   async createPlaybackSession(
-    appId = 'com.lox.sonos.playback',
-    appContext = '1',
+    appId = DEFAULT_APP_ID,
+    appContext = DEFAULT_APP_CONTEXT,
     accountId?: string,
     customData?: Record<string, unknown>,
   ): Promise<SessionStatus> {
@@ -246,13 +249,27 @@ export class SonosGroup {
     return session;
   }
 
+  /**
+   * Play a single stream URL in a playback session of its own.
+   *
+   * Every stream gets a new session. Reusing the one held from an earlier play loaded into a
+   * session another app or a stop had already ended: refused with "sessionId does not match", or
+   * accepted while the player kept the earlier stream and its title.
+   */
   async playStreamUrl(url: string, metadata?: Container): Promise<void> {
-    await this.ensureSession();
-    if (!this.activeSessionId) throw new Error('No active session');
-    await this.client.api.playbackSession.loadStreamUrl(this.activeSessionId, url, {
-      playOnCompletion: true,
-      stationMetadata: metadata as unknown as Record<string, unknown> | undefined,
-    });
+    const session = await this.createPlaybackSession();
+    try {
+      await this.client.api.playbackSession.loadStreamUrl(session.sessionId, url, {
+        playOnCompletion: true,
+        stationMetadata: metadata as unknown as Record<string, unknown> | undefined,
+      });
+    } catch (err) {
+      // A refused load is not played into again; the next play makes a new session.
+      if (err instanceof FailedCommand && this.activeSessionId === session.sessionId) {
+        this.activeSessionId = null;
+      }
+      throw err;
+    }
   }
 
   async playCloudQueue(
