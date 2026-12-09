@@ -105,6 +105,19 @@ export class PlaybackSessionNamespace extends SonosNamespace<SessionStatus> {
     );
   }
 
+  /**
+   * End a session rather than suspend it: its playback stops at once and the player holds no
+   * session afterwards. A command of the local API that docs.sonos.com does not list.
+   */
+  async leaveSession(sessionId: string, queueVersion?: string): Promise<void> {
+    await this.api.sendCommand(
+      this.namespace,
+      'leaveSession',
+      queueVersion ? { queueVersion } : undefined,
+      { sessionId },
+    );
+  }
+
   async suspend(sessionId: string, queueVersion?: string): Promise<void> {
     await this.api.sendCommand(
       this.namespace,

@@ -25,6 +25,11 @@ import {
 const DEFAULT_APP_ID = 'com.lox.sonos.playback';
 const DEFAULT_APP_CONTEXT = '1';
 
+/** The player no longer has the session: another app took the group over, or it ended. */
+function isGoneSession(err: FailedCommand): boolean {
+  return err.errorCode === 'ERROR_SESSION_EVICTED' || err.errorCode === 'ERROR_INVALID_OBJECT_ID';
+}
+
 export class SonosGroup {
   public activeSessionId: string | null = null;
   private playbackStatus: PlaybackStatus | null = null;
@@ -179,20 +184,44 @@ export class SonosGroup {
     await this.client.api.playback.pause(this.id);
   }
 
+  /**
+   * Stop what the group plays and end our playback session.
+   *
+   * The session is left rather than suspended, so the player holds none afterwards and the next
+   * play starts a fresh one. Without a session of ours, one is made and left at once, which stops
+   * whatever plays. A session the player no longer has (another app took the group over, or it
+   * ended) counts as stopped. Any other refusal is thrown: this used to report success for a stop
+   * that never reached the player, so the speaker played on.
+   */
   async stop(): Promise<void> {
+    const sessionId = this.activeSessionId;
+    this.activeSessionId = null;
+    if (!sessionId) {
+      await this.stopWithoutSession();
+      return;
+    }
     try {
-      if (this.activeSessionId) {
-        await this.client.api.playbackSession.suspend(this.activeSessionId);
-      }
+      await this.client.api.playbackSession.leaveSession(sessionId);
     } catch (err) {
       if (!(err instanceof FailedCommand)) throw err;
-      try {
-        await this.playStreamUrl('clear');
-      } catch {
-        // ignore
-      }
-    } finally {
-      this.activeSessionId = null;
+      if (isGoneSession(err)) return;
+      // A player that does not know leaveSession still knows suspend.
+      await this.client.api.playbackSession.suspend(sessionId);
+    }
+  }
+
+  private async stopWithoutSession(): Promise<void> {
+    const session = await this.client.api.playbackSession.createSession(
+      this.id,
+      DEFAULT_APP_ID,
+      DEFAULT_APP_CONTEXT,
+    );
+    try {
+      await this.client.api.playbackSession.leaveSession(session.sessionId);
+    } catch (err) {
+      // Making the session already stopped the content; one left behind is replaced by the next
+      // play.
+      if (!(err instanceof FailedCommand)) throw err;
     }
   }
 
