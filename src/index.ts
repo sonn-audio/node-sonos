@@ -1,4 +1,5 @@
 export { SonosClient, SonosClientOptions } from './sonos/client';
+export { findPlayerApiPort, type FindPlayerApiPortOptions } from './sonos/utils';
 export { SonosGroup } from './sonos/group';
 export { SonosPlayer } from './sonos/player';
 export * from './sonos/models';

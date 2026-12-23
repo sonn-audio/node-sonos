@@ -62,6 +62,18 @@ await client.connect();
 - `heartbeatIntervalMs` (default 30000)
 - `retryDelayMs` (default 2000) + `retryJitterMs` (default 500)
 - `maxReconnects` (default unlimited)
+- `port` (default 1443)
+
+### Several players on one address
+
+An Amp Multi has up to four players on one IP address. Each has its own UPnP port and its own port
+for the S2 API. `findPlayerApiPort(host, playerId)` finds the latter by asking 1443 to 1446 which
+player they are; it returns `null` when none of them is the one you want.
+
+```ts
+const port = await findPlayerApiPort('192.168.1.50', 'RINCON_00112233445501500');
+if (port) await new SonosClient('192.168.1.50', { port }).connect();
+```
 
 ### S1 options
 

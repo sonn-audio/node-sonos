@@ -32,12 +32,14 @@ export class SonosClient {
   private groupMap = new Map<string, SonosGroup>();
   private subscribers: Subscriber[] = [];
   private logger: Console;
+  private readonly port?: number;
   private bootstrapPromise: Promise<void> | null = null;
   private connectedPlayerIds = new Set<string>();
   private unsubscribeGroups: (() => void) | null = null;
 
   constructor(private playerIp: string, options: SonosClientOptions = {}) {
     this.logger = options.logger ?? console;
+    this.port = options.port;
   }
 
   get groups(): SonosGroup[] {
@@ -85,7 +87,10 @@ export class SonosClient {
   async connect(options?: SonosClientOptions): Promise<void> {
     let discovery;
     try {
-      discovery = await getDiscoveryInfo(this.playerIp, options);
+      discovery = await getDiscoveryInfo(this.playerIp, {
+        ...options,
+        port: options?.port ?? this.port,
+      });
     } catch (err) {
       this.logger.warn?.('Sonos discovery failed', {
         playerIp: this.playerIp,
