@@ -264,11 +264,21 @@ export class SonosWebSocketApi {
     };
 
     const payload = [cmdMessage, options ?? {}];
-    const resultPromise = new Promise<any>((resolve, reject) => {
+    const result = new Promise<any>((resolve, reject) => {
       this.resultFutures.set(cmdId, { resolve, reject });
-    });
-    await this.send(payload);
-    return resultPromise.finally(() => this.resultFutures.delete(cmdId));
+    }).finally(() => this.resultFutures.delete(cmdId));
+    // The answer can come in before the write of the command is reported done: a speaker answers
+    // groupCoordinatorChanged at once. Without a handler on the result by then, Node reported the
+    // rejection as unhandled, though the caller caught it a moment later. The caller still gets it.
+    result.catch(() => undefined);
+    try {
+      await this.send(payload);
+    } catch (err) {
+      // Never sent, so never answered: left in the map it waited forever.
+      this.resultFutures.delete(cmdId);
+      throw err;
+    }
+    return result;
   }
 
   public sendCommandNoWait(
